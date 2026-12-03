@@ -3,6 +3,34 @@
 All notable changes to `vt-scan` are recorded here. Versioning follows the
 semantic-versioning rule (major breaking / minor feature / patch fix).
 
+## 0.2.0 — 2026-12-03 — Phase B-0
+
+### Added
+- `vt_scan.notion_schema` — canonical `ToolInstallRecord` dataclass, default
+  `Mapping` from canonical fields to Notion column names, `Mapping` validator
+  that fails closed (`SchemaConfigError`) when required canonical fields
+  lack a destination column, `build_notion_properties` converter, and a
+  `plan_row_payload` helper for the new "Plans" Notion database.
+- `PLANS_SCHEMA_DDL` and `TOOLS_SCHEMA_PATCH_PLAN` — source-controlled DDL for
+  the new "Plans" database plus a documented gap between the user's existing
+  "🛠️ NSTT — Tools" database (only `Name`, `Notes`, `URL`) and the 14
+  canonical fields Phase B-2 wants to write. Three resolution options are
+  enumerated.
+- Env-driven id resolution (`NOTION_TOOLS_DB`, `NOTION_PLANS_DB`) so neither
+  database id appears in source.
+- Re-export of `main()` entry points: `plans-ddl`, `patch-plan`,
+  `default-mapping` for review workflows.
+- Pytest suite covering schema validator pass/fail, property builder type
+  emission, plan row payload shape, env-driven id resolution, redaction
+  guard, and a subprocess smoke test.
+
+### Notes
+- All `vt_scan.notion_schema` operations are pure-data; no network calls in
+  this iteration. Phase B-2 will add the live `notion_log.py` writer.
+- `Mapping` strict-types mode asserts every canonical column is in
+  `CANONICAL_TO_NOTION_TYPE`; add to that map (not the mapping dict) when
+  introducing a new canonical field.
+
 ## 0.1.0 — 2026-11-24 — Phase A
 
 ### Added
