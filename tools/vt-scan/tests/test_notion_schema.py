@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import json
 from pathlib import Path
 
@@ -12,6 +14,8 @@ import pytest
 
 from vt_scan.notion_schema import (
     CANONICAL_TO_NOTION_TYPE,
+    OBSERVED_TOOLS_MAPPING,
+    PLANS_DATABASE_ID,
     PLANS_SCHEMA_DDL,
     REQUIRED_CANONICAL_FIELDS,
     TOOLS_SCHEMA_PATCH_PLAN,
@@ -23,6 +27,7 @@ from vt_scan.notion_schema import (
     plan_row_payload,
     resolve_plans_db_id,
     resolve_tools_db_id,
+    validate,
     validate_mapping,
 )
 
@@ -81,6 +86,18 @@ def _full_record() -> ToolInstallRecord:
     )
 
 
+def test_validate_refuses_the_incomplete_candidate_schema() -> None:
+    assert dict(OBSERVED_TOOLS_MAPPING) == {"tool_name": "Name", "source_url": "URL"}
+    with pytest.raises(SchemaConfigError, match="mapping missing.*sha256"):
+        validate(_full_record())
+
+
+def test_validate_refuses_blank_required_record_values() -> None:
+    record = replace(_full_record(), sha256="  ")
+    with pytest.raises(SchemaConfigError, match="record missing.*sha256"):
+        build_notion_properties(record, default_tools_mapping())
+
+
 def test_build_notion_properties_emits_expected_types() -> None:
     record = _full_record()
     mapping = default_tools_mapping()
@@ -88,7 +105,7 @@ def test_build_notion_properties_emits_expected_types() -> None:
 
     assert props["Name"]["title"][0]["text"]["content"] == "rg"
     assert props["Version"]["rich_text"][0]["text"]["content"] == "14.1.0"
-    assert props["Source URL"]["url"].startswith("https://")
+    assert props["URL"]["url"].startswith("https://")
     assert props["SHA-256"]["rich_text"][0]["text"]["content"] == "a" * 64
     assert props["Size (bytes)"]["number"] == 1024
     assert props["VT Verdict"]["select"]["name"] == "clean"
@@ -184,7 +201,10 @@ def test_patch_plan_documents_gap_to_existing_tools_db() -> None:
     assert {"Name", "Notes", "URL"} == set(p["current_columns"])
     assert "sha256" in p["missing_required"]
     assert "vt_link" in p["missing_required"]
-    assert len(p["resolution_options"]) >= 3
+    assert p["verified_mapping"] == {"tool_name": "Name", "source_url": "URL"}
+    assert len(p["missing_required"]) == 8
+    assert len(p["columns_to_add"]) == 12
+    assert len(p["resolution_options"]) == 2
     assert "Phase B-2" in p["decision_required_before"]
 
 
@@ -196,6 +216,11 @@ def test_patch_plan_documents_gap_to_existing_tools_db() -> None:
 def test_resolve_tools_db_id_returns_none_when_env_blank() -> None:
     assert resolve_tools_db_id(env={}) is None
     assert resolve_tools_db_id(env={"NOTION_TOOLS_DB": ""}) is None
+
+
+def test_resolve_plans_db_id_defaults_to_verified_database() -> None:
+    assert resolve_plans_db_id(env={}) == PLANS_DATABASE_ID
+    assert resolve_plans_db_id(env={"NOTION_PLANS_DB": "  "}) == PLANS_DATABASE_ID
 
 
 def test_resolve_tools_db_id_returns_trimmed_value() -> None:

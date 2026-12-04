@@ -6,22 +6,24 @@
 # Version history:
 #   0.2.0  2026-12-03  Phase B-0: canonical record + Tools mapping slot +
 #                        Plans DB DDL + validator. No network calls yet.
+#   0.2.0  2026-12-04  Record the verified Notion schema and Plans DB.
 
 from __future__ import annotations
 
 import datetime as _dt
 from dataclasses import dataclass, asdict
-from typing import Dict, Optional, Tuple
+from types import MappingProxyType
+from typing import Dict, Mapping, Optional, Tuple
 
 
 # ---------------------------------------------------------------------------
-# Notion DB ids —resolved at runtime via env vars so secrets/usernames never
-# appear in this file. Phase B-2 will read these via the writer; tests inject
-# directly so no env mutation is required.
+# The Tools writer requires an explicitly configured target. The Plans
+# registry has a verified default and supports an environment override.
 # ---------------------------------------------------------------------------
 
 NOTION_TOOLS_DB_ENV = "NOTION_TOOLS_DB"
 NOTION_PLANS_DB_ENV = "NOTION_PLANS_DB"
+PLANS_DATABASE_ID = "42cc72a4-9fa0-813a-8b2f-dae5fb41769e"
 
 
 def resolve_tools_db_id(env: Optional[Dict[str, str]] = None) -> Optional[str]:
@@ -36,12 +38,12 @@ def resolve_tools_db_id(env: Optional[Dict[str, str]] = None) -> Optional[str]:
     return (src.get(NOTION_TOOLS_DB_ENV) or "").strip() or None
 
 
-def resolve_plans_db_id(env: Optional[Dict[str, str]] = None) -> Optional[str]:
-    """Return the configured Notion "Plans" DB id; same env semantics as tools."""
+def resolve_plans_db_id(env: Optional[Dict[str, str]] = None) -> str:
+    """Return the Plans DB override or the verified Agent-OS Plans DB ID."""
     import os as _os
 
     src = env if env is not None else _os.environ
-    return (src.get(NOTION_PLANS_DB_ENV) or "").strip() or None
+    return (src.get(NOTION_PLANS_DB_ENV) or "").strip() or PLANS_DATABASE_ID
 
 
 # ---------------------------------------------------------------------------
@@ -122,26 +124,22 @@ CANONICAL_TO_NOTION_TYPE: Dict[str, str] = {
 
 
 # ---------------------------------------------------------------------------
-# Mapping: canonical field name -> Notion column name. The Notion column
-# names are user-specific, so the writer receives a Mapping at runtime; the
-# default below is the proposal from plan §1 / §4. Operators edit this dict
-# after running `notion-fetch` on the target DB or via the Phase B-0 manual
-# review step.
+# Verified columns on the candidate Tools database, as of 2026-12-04.
+# This mapping fails validation until a complete destination is confirmed.
 # ---------------------------------------------------------------------------
 
-Mapping = Dict[str, str]
+OBSERVED_TOOLS_MAPPING: Mapping[str, str] = MappingProxyType({
+    "tool_name": "Name",
+    "source_url": "URL",
+})
 
 
-def default_tools_mapping() -> Mapping:
-    """Proposal mapping based on the plan §4 field names.
-
-    Adjust here if the user's actual Notion DB uses different column names;
-    the validator will surface any drift against the live Notion schema.
-    """
+def default_tools_mapping() -> Dict[str, str]:
+    """Return the proposed post-patch mapping for NSTT — Tools."""
     return {
         "tool_name": "Name",
         "version": "Version",
-        "source_url": "Source URL",
+        "source_url": "URL",
         "sha256": "SHA-256",
         "sha1": "SHA-1",
         "md5": "MD5",
@@ -157,37 +155,31 @@ def default_tools_mapping() -> Mapping:
 
 
 # ---------------------------------------------------------------------------
-# Tools DB SCHEMA PATCH PLAN — surfaces the gap between the user's existing
-# "NSTT — Tools" database (3 columns: Name, Notes, URL) and the canonical 14
-# fields the writer needs. Phase B-2 will refuse to write unless either:
-#   (a) the user adds the missing columns to that DB, OR
-#   (b) the user points vt-scan at a different DB that already has them,
-#   (c) the user explicitly approves a minimal mapping (Name/URL only).
+# Tools DB schema patch plan. The existing URL property stores the tool or
+# documentation link. Notes stays available for general tool notes.
 # ---------------------------------------------------------------------------
 
 TOOLS_SCHEMA_PATCH_PLAN: Dict[str, object] = {
     "current_db_id": "1f7d9b0e-706d-4794-bdc2-e7b0a8686a10",
     "current_db_title": "🛠️ NSTT — Tools",
     "current_columns": ["Name", "Notes", "URL"],
+    "verified_mapping": dict(OBSERVED_TOOLS_MAPPING),
+    "columns_to_add": {
+        column: CANONICAL_TO_NOTION_TYPE[field]
+        for field, column in default_tools_mapping().items()
+        if field not in OBSERVED_TOOLS_MAPPING
+    },
     "required_canonical_columns": list(REQUIRED_CANONICAL_FIELDS),
     "optional_canonical_columns": list(OPTIONAL_CANONICAL_FIELDS),
     "missing_required": [
-        # Field needed; not currently present in NSTT — Tools.
-        "sha256",
-        "size_bytes",
-        "vt_verdict",
-        "vt_link",
-        "scan_date",
-        "operator_id",
-        "dashboard_id",
-        "session_id",
+        field for field in REQUIRED_CANONICAL_FIELDS if field not in OBSERVED_TOOLS_MAPPING
     ],
-    "missing_optional": ["version", "sha1", "md5", "justification"],
+    "missing_optional": [
+        field for field in OPTIONAL_CANONICAL_FIELDS if field not in OBSERVED_TOOLS_MAPPING
+    ],
     "resolution_options": [
-        "Add the missing columns to the existing DB (Notion: ADD COLUMN).",
-        "Point vt-scan at a different Notion DB that already has the schema.",
-        "Approve a minimal mapping for now (Name + URL only) and store the rest "
-        "in EventLog until the DB is upgraded.",
+        "Confirm NSTT — Tools as the destination and approve the proposed columns.",
+        "Confirm another Tools database and verify its schema.",
     ],
     "decision_required_before": "Phase B-2 — Notion writer",
 }
@@ -199,20 +191,17 @@ TOOLS_SCHEMA_PATCH_PLAN: Dict[str, object] = {
 # transcript.
 # ---------------------------------------------------------------------------
 
-PLANS_SCHEMA_DDL: str = (
-    'CREATE TABLE (\n'
-    '  "Name" TITLE,\n'
-    '  "Plan ID" TEXT,\n'
-    '  "Phase" SELECT("Phase A":green, "Phase B":blue, "Phase C":purple, "Future":gray),\n'
-    '  "Dashboard ID" TEXT,\n'
-    '  "Session ID" TEXT,\n'
-    '  "Linked PR" URL,\n'
-    '  "Linked Commit" TEXT,\n'
-    '  "Status" STATUS("Draft":gray:to_do, "Approved":yellow:in_progress, '
-    '"Implemented":green:complete, "Cancelled":red:complete),\n'
-    '  "Created" CREATED_TIME\n'
-    ')'
-)
+PLANS_SCHEMA_DDL: str = """CREATE TABLE (
+  "Name" TITLE,
+  "Plan ID" RICH_TEXT,
+  "Phase" SELECT('Phase A':green, 'Phase B':blue, 'Phase C':purple, 'Future':gray),
+  "Dashboard ID" RICH_TEXT,
+  "Session ID" RICH_TEXT,
+  "Linked PR" URL,
+  "Linked Commit" RICH_TEXT,
+  "Status" STATUS('Draft':gray:to_do, 'Approved':yellow:in_progress, 'Implemented':green:complete, 'Cancelled':red:complete),
+  "Created" CREATED_TIME
+)"""
 
 
 # ---------------------------------------------------------------------------
@@ -225,7 +214,7 @@ class SchemaConfigError(ValueError):
     """Raised when the Notion DB or column mapping is incomplete."""
 
 
-def validate_mapping(mapping: Mapping, *, strict_types: bool = True) -> None:
+def validate_mapping(mapping: Mapping[str, str], *, strict_types: bool = True) -> None:
     """Raise SchemaConfigError if `mapping` does not cover required fields.
 
     `strict_types=True` also asserts every (canonical, Notion) pair maps to
@@ -281,14 +270,26 @@ def _date_prop(iso: str) -> Dict[str, Dict[str, str]]:
     return {"date": {"start": iso}}
 
 
-def build_notion_properties(record: ToolInstallRecord, mapping: Mapping) -> Dict[str, Dict]:
-    """Translate a ToolInstallRecord into a Notion `properties` payload.
-
-    Callers are expected to have run `validate_mapping(mapping)` first; we
-    still raise here to keep the contract honest if a field is unexpectedly
-    empty. Unknown canonical field names are passed through verbatim so a
-    future addition does not silently drop data."""
+def validate(
+    record: ToolInstallRecord,
+    mapping: Mapping[str, str] = OBSERVED_TOOLS_MAPPING,
+) -> None:
+    """Check required record values and destination columns before building a write."""
     validate_mapping(mapping)
+    values = record.to_dict()
+    missing = [
+        field for field in REQUIRED_CANONICAL_FIELDS
+        if field not in values or (isinstance(values[field], str) and not values[field].strip())
+    ]
+    if missing:
+        raise SchemaConfigError(f"record missing required canonical fields: {missing}")
+
+
+def build_notion_properties(
+    record: ToolInstallRecord, mapping: Mapping[str, str]
+) -> Dict[str, Dict]:
+    """Translate a validated ToolInstallRecord into a Notion properties payload."""
+    validate(record, mapping)
     payload: Dict[str, Dict] = {}
     rd = record.to_dict()
     for canonical_field, value in rd.items():
