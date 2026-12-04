@@ -1,9 +1,33 @@
 # Universal Document Intake — local malware scan pilot proposal
 
 **Author:** Warp agent session `vt-scan-phase-b`
-**Date:** 2026-12-04
+**Date:** 2026-12-04 (revised 2026-12-04 for W114 closeout)
 **Status:** PROPOSAL — no code written yet; awaiting Mannie's approval before
 implementing any of the hook, the scanner module, or the quota path.
+
+> **Hook status (corrected 2026-12-04).** The HTML-only hook cited in
+> the original version of this doc is **VERIFIED** for the HTML flow
+> in `universal-ingestion-suite/backend/app/services/ingestion.py`
+> (the convergence point in `_ingest_documents` at line 142, before
+> the first SSOT write). It is **UNVERIFIED** for the broader srv1
+> raw-file intake path — specifically, deployed PDFs and attachment
+> ingestion that may arrive outside that HTML pipeline. The trace
+> work for that broader path is pending; treat this proposal as
+> covering the HTML route only until Mannie confirms the raw-file
+> flow needs the same gate.
+>
+> **Independence rule.** Local malware scanning is the system of
+> record. VirusTotal reputation (when opted in) is an independent,
+> optional layer that **never overrides a completed local scan**:
+> - local `clean` + VT `unknown`/`error`/`missing report` ⇒ accept (file proceeds)
+> - local `clean` + VT `dirty` ⇒ **local wins** (do not quarantine on VT alone)
+> - local `dirty` or `unknown` ⇒ quarantine unconditionally
+> - local `unknown` (scanner uninspectable) ⇒ hold for human review,
+>   regardless of VT result
+>
+> **Test record (corrected 2026-12-04).** 65 pytest cases passed in
+> **26.02 s** on Windows at pre-merge head `711b24d`. Tools/vt-scan
+> tree verified identical at merge commit `4ae3c5d`.
 
 ## Goal
 
@@ -156,8 +180,8 @@ Pilot pre-flight prerequisites:
 
 ## Decisions needed before B-1 / pilot code
 
-1. **Quarantine directory path**: confirm
-   `C:\\ProgramData\\agent-os\\malware-quarantine\\` on srv1, or specify
+1. **Quarantine directory path on srv1**: confirm
+   `C:\\\\ProgramData\\\\agent-os\\\\malware-quarantine\\\\` or specify
    another (e.g. a dedicated volume for legal-hold compliance).
 2. **Tombstone behavior**: keep tombstone (read-by-hash) or remove
    entirely? Tombstone preferred — easier to audit later.
@@ -165,3 +189,20 @@ Pilot pre-flight prerequisites:
    manual review) is what's proposed here. Confirm.
 4. **Eligible-installer whitelisting**: separate feature, not in this
    pilot. Confirm scope.
+5. **srv1 raw-file intake hook** (PDF / attachments): confirm whether
+   the deployed PDF/attachment pipeline routes through the same
+   `IngestionEngine._ingest_documents` funnel, or whether a separate
+   process handles those artifacts. If separate, the pilot scope becomes
+   HTML-only until that path is traced.
+
+## Open items (carried into PR #6 review)
+
+1. **HTML hook** — verified at `ingestion.py:142` for HTML flow. **Open.**
+2. **PDF/attachment hook on srv1** — UNVERIFIED. Trace pending. **Open.**
+3. **Local scanner independent of VirusTotal** — independence rule
+   written into the doc. **Implemented in design.**
+4. **Quarantine path, tombstone, scanner-unavailable verdict, eligible-
+   installer scope** — four Mannie decisions above. **Open.**
+5. **Notion plan amendment on the canonical Phase B plan page** — the
+   Notion page still reflects the prior framing; this doc is the
+   source of truth going forward. **Open.**

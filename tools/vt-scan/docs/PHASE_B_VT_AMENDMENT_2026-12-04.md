@@ -1,10 +1,24 @@
 # Phase B — VirusTotal licensing amendment
 
 **Author:** Warp agent session `vt-scan-phase-b`
-**Date:** 2026-12-04
+**Date:** 2026-12-04 (revised 2026-12-04 for W114 closeout)
 **Plan page:** https://app.notion.com/p/42cc72a49fa0811e874ff7aa37eab68f
 **Refs:** plan id `aeafeb9c-4853-45a0-93b4-8903d270456d`, session `vt-scan-phase-b`,
-dashboard `GOV-VTSC-002`, PR #5 (merged at `4ae3c5d`).
+dashboard `GOV-VTSC-002`, PR #5 (merged at `4ae3c5d`), PR #6 (this doc).
+
+> **Independence rule (added 2026-12-04).** Local malware scanning and
+> optional VirusTotal reputation lookups are **independent layers**.
+> Local scanning is the system of record and runs first. A completed
+> local `clean` verdict stands even if the optional VirusTotal lookup
+> later returns `unknown` (missing report, network error, key missing).
+> Conversely, a local `dirty` or `unknown` verdict always quarantines
+> the file regardless of what VirusTotal reports. VirusTotal never
+> overrides a completed local scan.
+>
+> **Test record (corrected 2026-12-04).** 65 pytest cases passed in
+> **26.02 s** on Windows at pre-merge head `711b24d`. The
+> `tools/vt-scan/` tree was verified identical at merge commit
+> `4ae3c5d` (zero diff between the two).
 
 ## Reason this amendment exists
 
@@ -121,3 +135,21 @@ Re-open this amendment if any of the following changes:
 - The local scanner is found unreliable for a class of artifacts (e.g.
   packed binaries, password-protected archives) that the user wants
   third-party corroboration for.
+
+## Open items (carried into PR #6 review)
+
+1. **Notion plan amendment** — the canonical Phase B plan page
+   (https://app.notion.com/p/42cc72a49fa0811e874ff7aa37eab68f) still
+   reflects the original "cache-miss uploads" framing. The amendment
+   text above is the source of truth going forward; the Notion page
+   should be updated to point here. **Open.**
+2. **B-1 pilot approval** — the local-scanner pilot (see
+   `INTAKE_PILOT_PROPOSAL_2026-12-04.md`) is awaiting Mannie's
+   approval before any code is written. **Open.**
+3. **B-2 Tools destination** — the Notion "Tools" database target
+   and schema (currently NSTT — Tools with 3 columns vs. the 14
+   canonical fields the writer wants) is unresolved. The Phase B-2
+   writer will fail closed until this is decided. **Open.**
+4. **srv1 raw-file intake hook** — the HTML-hook cited in the intake
+   pilot proposal is **UNVERIFIED** for the broader srv1 attachment
+   and PDF flow. See the intake pilot doc for the trace plan. **Open.**
